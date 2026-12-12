@@ -1,0 +1,61 @@
+name: he-ground-state-v1
+
+schema-version: 1
+
+system:
+  molecule: He
+  n_electrons: [1, 1]
+  charges: [2]
+  geometry:
+    units: bohr
+    atoms:
+      - [0.0, 0.0, 0.0]
+
+wavefunction:
+  features: [cuspless]
+  n_determinants: 1
+  hidden_dims:
+    - [32, 32]
+    - [32, 32]
+    - [32, 32]
+  envelope: [nodeless, cuspless]
+  jastrow_en_order: 1
+  jastrow_ee_order: 1
+  dtype: float32
+  n_parameters: 12233
+
+training:
+  optimizer: adam
+  epochs: 3997
+  walkers: 4096
+  block_size: 1
+  blocks: 1
+
+results:
+  walkers: 4096
+  block_size: 32
+  blocks: 64
+
+  energy_ha: -2.90368056
+  energy_sem_ha: 0.00003276
+  reference_energy_ha: -2.903724377
+  delta_energy_ha: 0.000043817
+
+  kinetic_energy_ha: 2.90600801
+  kinetic_energy_sem_ha: 0.00495973
+
+  potential_energy_ha: -5.80968857
+  potential_energy_sem_ha: 0.00496301
+
+  virial_ratio: 0.99959958
+  local_energy_variance_ha2: 0.00195339
+
+checkpoint:
+  file: wf-he-1-1-1_04-997.pt
+  epoch: 3997
+
+provenance:
+  git_commit: "8f3276536edb3928d1e0ba48cf1ccb3af1923ce0"
+  torch: "2.13.0"
+  cuda: "NA"
+  device: "Intel Core i7-10750H CPU"

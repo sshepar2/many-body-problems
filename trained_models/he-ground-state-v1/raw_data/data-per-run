@@ -1,0 +1,5 @@
+epochs	lr_start	optimizer	scheduler	gamma_sched	n_walkers	block_size	n_blocks_start	block_ramp	met_step	burn_samples	frozen_params	starting_wf_file	final_wf_file
+1000	0.01	adam	False	1.0	4096	1	1	1.0	0.2	100	None	None	./wf-he-1-1-1_01.pt
+1000	0.01	adam	False	1.0	4096	1	1	1.0	0.2	100	None	./wf-he-1-1-1_01.pt	./wf-he-1-1-1_02.pt
+1000	0.01	adam	False	1.0	4096	1	1	1.0	0.2	100	None	./wf-he-1-1-1_02.pt	./wf-he-1-1-1_03.pt
+1000	0.01	adam	False	1.0	4096	1	1	1.0	0.2	100	None	./wf-he-1-1-1_03.pt	./wf-he-1-1-1_04.pt

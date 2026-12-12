@@ -25,8 +25,6 @@ h2-ground-state-v1/
 └── h2-1-1-1_042.pt
 ```
 
-The exact mbp package state is provided in `mbp.tar` which includes `pyproject.toml` and the `src/` directory. The package is installed using `python3 -m pip install -e .` in order to retain CUDA versions already installed on the GPU. The information on versions used below can also found at the start of `mbp-042.out`.
-
 | File | Contents |
 | ---  | ---      |
 | `metadata.yaml` | Metadata about simluated system. |
