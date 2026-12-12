@@ -58,39 +58,23 @@ def run_vmc(
     print(f"{'─'*62}")
 
     
-    # create Neural Network wavefunction
+    # create nn wavefunction
     wf = WaveFunction(wf_cfg).to(device)
     
     nelec = sum(wf_cfg.n_electrons)
     ndim = wf_cfg.n_dim
-
-    # 'nwalkers' is used synonymously with 'batch'
     nwalkers = vmc_cfg.n_walkers
-    # nblock only used to specify independent samples
     nblocks = vmc_cfg.n_blocks
-    # mc steps / block
     nsteps = vmc_cfg.n_steps
 
-    # define within a given epoch, since will change
-    # should determine block size (~2*tau) emprically by inspecting ACINFO
-    #tot_blocks = (nwalkers * nsteps) // nblocks # Neff
-    #errfac = 1.0 / math.sqrt(tot_blocks)
-    
     if vmc_cfg.seed:
         torch.manual_seed(vmc_cfg.seed)
 
-    # initialize electrons random positions
     pos = torch.randn(nwalkers, nelec, ndim, device=device)
-    # convert charge to a tensor
     Z = torch.as_tensor(wf_cfg.charges, device=device)
-
     # calculate once at start
     Vnn_val = Vnn(atoms, Z)
     
-    #if vmc_cfg.epochs <= 1: # verify_config should handle more than one epoch w/ no optimizer chosen
-    #    estimate_energy()
-    #    return
-
     lr = vmc_cfg.lr if vmc_cfg.lr is not None else 1e-4
 
     # initialize wf parameters from checkpoint
@@ -156,55 +140,6 @@ def run_vmc(
                 print("    Optimizer state not loaded.")
     
 
-    '''
-    # START OVERRIDE: freeze params and set optimizer, override (TEMP, REMOVE)
-    for name, p in wf.named_parameters():
-        p.requires_grad_(False)
-
-    #for name, p in wf.named_parameters():
-    #    if "jastrow" in name.lower():
-    #        p.requires_grad_(True)
-
-    # Freeze all first-order Jastrow terms.
-    en_params = list(wf.jastrow_en.parameters())
-    ee_params = list(wf.jastrow_ee.parameters())
-
-    # JastrowEN first-order term
-    en_params[0].requires_grad_(False)
-
-    # JastrowEE first-order terms
-    ee_params[0].requires_grad_(False)
-    ee_params[1].requires_grad_(False)
-
-    # Keep higher-order terms trainable
-    for p in en_params[1:]:
-        p.requires_grad_(True)
-
-    for p in ee_params[2:]:
-        p.requires_grad_(True)
-
-    optimizer = torch.optim.Adam(
-        [p for p in wf.parameters() if p.requires_grad],
-        lr=1e-4,
-    )
-    print("Optimizing:")
-    for p in wf.parameters():
-        if p.requires_grad:
-            print(f"{p}")
-    # end OVERRIDE
-    '''
-    
-    
-    # overriding optimizer temporarily
-    #optimizer = torch.optim.Adam([
-    #    {"params": wf.layers.parameters(), "lr": 3e-5},
-    #    {"params": wf.orbitals.orbital_layers.parameters(), "lr": 3e-5},
-    #    {"params": wf.orbitals.envelopes.parameters(), "lr": 1e-5},
-    #    {"params": wf.jastrow_en.parameters(), "lr": 1e-5},
-    #    {"params": wf.jastrow_ee.parameters(), "lr": 1e-5},
-    #])
-
-
     # PRINT DATA on type of optimizer, which parameters being optimized, and learning rates (and parameters amounts?)
     curr_lr = lr
     if opt_name != 'sr':
@@ -218,32 +153,28 @@ def run_vmc(
     pos = thermalize(pos, wf, atoms, n_therm=vmc_cfg.n_therm, step_size=vmc_cfg.met_step)
     pos.requires_grad_(True)
 
-    # REMOVE_DETS
-    #wf.det_mags = torch.zeros_like(wf.det_mags) # zero det mags for next epoch
-
     print("    Starting optimization loop.")
 
     # VMC LOOP
+
     # DENSITY PLOT: checking density along bond axis, make sure even for symm analysis
     #density = DensityAccumulator(zmin=-3, zmax=3, nbins=300)
 
 
     # FOR JVP LAPLACIAN
-    D = ndim * nelec
-    coord_basis = torch.eye(
-        D,
-        device=device,
-        dtype=torch.get_default_dtype(),
-    ).reshape(D, nelec, ndim)
+    #D = ndim * nelec
+    #coord_basis = torch.eye(
+    #    D,
+    #    device=device,
+    #    dtype=torch.get_default_dtype(),
+    #).reshape(D, nelec, ndim)
     # unrelated to walker batch dim
-    laplacian_chunk_size = None
+    #laplacian_chunk_size = None
 
+    consecutive_wf_write_failures = 0
 
     for epoch in range(vmc_cfg.epochs):
 
-        #print("a0:", wf.jastrow_en.a0.data)
-        #print("c_i", wf.det_coefficients)
-        
         # for faster gradient construction using per step accumulation
         params = [p for p in wf.parameters() if p.requires_grad]
         # create buffer to store first piece of gradient
@@ -253,7 +184,6 @@ def run_vmc(
 
         acc = 0
 
-        # var = sum_i (e_i - e_mean)^2 / (N-1)  = sum_i (e_i^2 + e_mean^2 - 2*e_i*e_mean) / (N-1) = [ sum_i(e_i^2) -2*e_mean*sum_i(e_i) + N*e_mean^2 ] / N-1
         # energy stats
         e = 0.
         k = 0.
@@ -261,13 +191,6 @@ def run_vmc(
         e2 = 0.
         k2 = 0.
         p2 = 0.
-        # accumulate e and e2 over epoch
-        # for one epoch: e_mean = e / steps
-        #                e_var = [ (1-2*e_mean)*e2 + steps*e_mean^2 ] / (steps-1) ] unbiased=True
-
-        # independent steps = nwalkers * nblocks (per chain)
-        # e_std = sqrt(e_var)
-        # e_serr = e_std / sqrt(n independent steps)
 
         # DENSITY PLOT
         #density.reset()
@@ -290,7 +213,6 @@ def run_vmc(
             )
             pos.requires_grad_(True)
 
-        # for tqdm
         steps = range(epoch_steps)
         for step in tqdm(
                 steps,
@@ -299,7 +221,6 @@ def run_vmc(
                 ncols=62,
                 bar_format="{desc}: {percentage:3.0f}%|{bar}| {n_fmt}/{total_fmt} {rate_fmt}"
         ):
-        #for step in range(epoch_steps):
             with torch.no_grad():
                 pos, accepted = metropolis_step(
                     pos,
@@ -311,10 +232,9 @@ def run_vmc(
                     acc += accepted
 
             # Evaluate local energy
-            pos_sample = pos.detach().requires_grad_(True) # w/o .clone() share storage
-            _, logpsi = wf(pos_sample, atoms)             # (nwalkers,)
+            pos_sample = pos.detach().requires_grad_(True)  # w/o .clone() share storage
+            _, logpsi = wf(pos_sample, atoms)               # (nwalkers,)
 
-            # Checking KE/PE
             # pass wf model and store forward pass as a function
             #kin = kinetic_energy_jvp(
             #        wf=wf,
@@ -323,16 +243,16 @@ def run_vmc(
             #        coord_basis=coord_basis,
             #        chunk_size=laplacian_chunk_size,
             #) # (nwalkers,) 
+            
             kin = kinetic_energy(logpsi, pos_sample)      # (nwalkers,)
-            #print(kin-kin_check)
-            pot = potential_energy(pos_sample, atoms, Z)   # (nwalkers,)
-            E_loc = (kin + pot).detach()                   # (nwalkers,)
+            pot = potential_energy(pos_sample, atoms, Z)  # (nwalkers,)
+            E_loc = (kin + pot).detach()                  # (nwalkers,)
 
             ke = kin.detach()
             pe = pot.detach()
 
-            k += ke.sum().item()                 # (,)
-            p += pe.sum().item()                 # (,)
+            k += ke.sum().item()  # (,)
+            p += pe.sum().item()  # (,)
             e += (ke + pe).sum().item()
 
             k2 += torch.dot(ke, ke).item()
@@ -343,7 +263,7 @@ def run_vmc(
             torch.autograd.backward(
                 logpsi,
                 grad_tensors=E_loc,
-                retain_graph=True, # for the next gradient part
+                retain_graph=True,  # for the next gradient part
             )
 
             # we now have the grad slot of logpsi storing, p.grad = (E_loc * logpsi).backward()
@@ -369,15 +289,11 @@ def run_vmc(
         k_var = ( k2 - 2*k_mean*k + tot_samples*k_mean**2 ) / (tot_samples - 1)
         p_var = ( p2 - 2*p_mean*p + tot_samples*p_mean**2 ) / (tot_samples - 1)
 
-        e_sem = e_var**0.5 * errfac # these are only exact, sem_ex, if the nblock=2*tau
-        k_sem = k_var**0.5 * errfac # if nblock > 2tau, sem > sem_ex 
-        p_sem = p_var**0.5 * errfac # if nblock < 2tau, sem < sem_ex
+        # sem validity relies on nblock being reasonable
+        e_sem = e_var**0.5 * errfac
+        k_sem = k_var**0.5 * errfac
+        p_sem = p_var**0.5 * errfac
    
-        # the above is done to avoid storing two extra nwalker x nblock matrices
-        # need per block variance to calculate sem on local energy variance
-        # to avoid error prop. calculation of -V/2T (Virial ratio) 
-        # calculate mean/sem on block values
-
         # virial theorem, V = -2T, or R = V / (-2T), if R=1.0 virial satisfied
         # R>1.0 too diffuse, R<1.0 too local
         # only demand R=1 when nuclei are at equilibrium positions
@@ -441,11 +357,11 @@ def run_vmc(
         # print/save wf and metrics consistently, step optimizer after printing/saving wf
         if (epoch + 1) % 1 == 0:
 
-            print(f"    │ Local Energy     = {e_mean+Vnn_val:.4f} ± {e_sem:.4f} Ha") 
-            print(f"    │ Kinetic Energy   = {k_mean:3.3f} ± {k_sem:.3f} Ha") 
-            print(f"    │ Potential Energy = {p_mean+Vnn_val:3.3f} ± {p_sem:.3f} Ha")
-            print(f"    │ Virial Ratio     = {r_mean:3.3f} ± {r_sem:.3}")
-            print(f"    │ Energy Variance:   {e_var:.3f} ± N/A Ha^2")
+            print(f"    │ Local Energy     = {e_mean+Vnn_val:12.8f} ± {e_sem:.8f} Ha")
+            print(f"    │ Kinetic Energy   = {k_mean:12.8f} ± {k_sem:.8f} Ha")
+            print(f"    │ Potential Energy = {p_mean+Vnn_val:12.8f} ± {p_sem:.8f} Ha")
+            print(f"    │ Virial Ratio     = {r_mean:12.8f} ± {r_sem:.8}")
+            print(f"    │ Energy Variance  = {e_var:12.8f} ± N/A Ha^2")
             print(f"    │ Acceptance:        {acc / epoch_steps:.3f}")
             #print(f"    │ Loss:              {loss:.6f}")
             print(f"    │ LR:                {curr_lr:.6f}")
@@ -461,38 +377,38 @@ def run_vmc(
 
             if vmc_cfg.checkpoint_save_path:
                 path=f"{vmc_cfg.checkpoint_save_path}-{epoch+1}of{vmc_cfg.epochs}"
-                save_checkpoint(
+                if save_checkpoint(
                     path,
                     wf,
                     optimizer,
                     wf_cfg,
                     epoch + 1,
                     metrics
-                )
-                print(f"    Checkpoint saved to {path}.")
+                ):
+                    consecutive_wf_write_failures = 0
+                    print(f"    Checkpoint saved to {path}.")
+                else:
+                    consecutive_wf_write_failures += 1
+
+            if consecutive_wf_write_failures >= 3:
+                raise RuntimeError("Checkpoint saving failed 3 consecutive times")
             
             del e_sem, e_var, e_mean
             del k_sem, k_var, k_mean
             del p_sem, p_var, p_mean
             del r_sem, r_var, r_mean
             del cov_kp, v_mean
-            #del metrics
-            # REMOVE_DETS
-            #print(f"{wf.det_mags.mean(dim=0)}") # average over batches, (ndets,)
-        # REMOVE_DETS
-        #wf.det_mags = torch.zeros_like(wf.det_mags) # zero det mags for next epoch
+
 
         # DENSITY PLOT
         #rho = density.normalize()
         #plot_density(rho, density.edges, epoch + 1, R=1.4)
         
-
         if opt_name != 'sr':
             optimizer.step()
             if vmc_cfg.scheduler:
                 scheduler.step()
             
-
         #del rho # DENSITY PLOT
         torch.cuda.empty_cache()
 
@@ -520,19 +436,19 @@ def run_vmc(
         nwalkers
     ).mean(dim=1) #(nblocks, steps/block, nwalkers)
     
-    e_means_flat = e_block_means.reshape(-1) # (epoch_blocks * nwalkers) a list of uncorrelated means
+    e_means_flat = e_block_means.reshape(-1) # (epoch_blocks * nwalkers) uncorrelated means
     e_mean = e_means_flat.mean()
-    e_std = e_means_flat.std(unbiased=True) # mean sample std (internally / nblocks-1)
+    e_std = e_means_flat.std(unbiased=True) # mean sample std
     
     print(f"    Total samples taken {energies_tensor.numel():,d}")
     print(f"    Independent samples {e_means_flat.numel():,d}")
     
-    e_sem = e_std / e_means_flat.numel()**0.5 
-    # confidence of mean (68% chance mean is within ±e_sem and 95% chance mean is within ±2e_sem)
+    e_sem = e_std / e_means_flat.numel()**0.5
+    # 68% chance mean is within ±e_sem and 95% chance mean is within ±2e_sem
     del e_std, e_means_flat, e_block_means
 
-    # we want the variance of the local energy (which is zero when in an eigenstate)
-    e_local_var = energies_tensor.reshape(-1).var(unbiased=True) # (samples * nwalkers)
+    # variance of the local energy (zero when in an eigenstate)
+    e_local_var = energies_tensor.reshape(-1).var(unbiased=True)  # (samples * nwalkers)
     
     # calculate error bar on the local energy variance estimate
     e_block_vars = energies_tensor.view(
@@ -541,12 +457,12 @@ def run_vmc(
         nwalkers
     ).var(dim=1, unbiased=True) # (epoch_blocks, nwalkers) get variance for each block
     
-    e_vars_flat = e_block_vars.reshape(-1) # (epoch_blocks*nwalkers) array of independent variance calcs
-    e_var_std = e_vars_flat.std(unbiased=True) # stdev of local energy variance samples
+    e_vars_flat = e_block_vars.reshape(-1) # (epoch_blocks*nwalkers) independent variance calcs
+    e_var_std = e_vars_flat.std(unbiased=True) # std of local energy variance samples
     e_var_sem = e_var_std / e_vars_flat.numel()**0.5 # standard error on local energy variance
     del e_var_std, e_vars_flat, e_block_vars
 
-    # do later
+    # TODO
     #ke_block_means = ke_tensor.view(epoch_blocks, nsteps, nwalkers).mean(dim=1) # (epoch_blocks, nwalkers)
     #ke_means_flat = ke_block_means.reshape(-1) # (epoch_blocks*nwalkers)
     #ke_mean = ke_means_flat.mean()
@@ -555,12 +471,8 @@ def run_vmc(
     
     print(f"\n{'─'*62}")
     print_section(" Final Electronic Energy", f"{e_mean.item():.6f} ± {e_sem.item():.6f} Ha")
-    # Add Vnn if you want total energy
-    #Vnn_val = Vnn(atoms, Z)
-    #print(f"Vnn = {Vnn_val:.6f} Ha")
     print_section(" Total Energy", f"{e_mean + Vnn_val:.6f} ± {e_sem:.6f} Ha")
     print(f"{'─'*62}")
-
 
     metrics = {
                 "electronic_energy": e_mean.item(),
