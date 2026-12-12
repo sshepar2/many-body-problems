@@ -32,37 +32,53 @@ def main():
     # H2 molecule
     R = 1.424
     atoms = torch.tensor(
-        [[0., 0., -R / 2], [0., 0., R / 2]],
+        [[0., 0., -R / 2.0], [0., 0., R / 2.0]],
         device=device
     )
 
     wf_cfg = WaveFunctionConfig(
-        n_electrons=(1, 1),  # 1 up, 1 down
+        # system
+        n_electrons=(1, 1),
         n_atoms=atoms.shape[0],
-        charges=(1, 1),      # first atom assigned Z=1, 2nd Z=1
+        charges=(1, 1),
+
+        # determinants
         n_determinants=1,
+        full_det=False,
+
+        # jastrows
         en_poly_order=1,
         ee_poly_order=1,
-        hidden_dims=((128, 16), (128, 16), (128, 16)),
-        full_det=False,      # Try False to see difference
-        checkpoint_load_path="./wf-h2-1-1-1_042.pt"
+        
+        # features
+        features_en="smooth",
+        features_en_train_b=True,
+        features_ee="smooth",
+        features_ee_train_b=True,
+        
+        # orbitals
+        hidden_dims=((32, 32), (32, 32), (32, 32)),
+        bias_orbitals=True,
+        init_orbitals_as_constant=True,
+        envelope_type="exp_smooth",
+        envelope_nodeless=True,
+        envelope_train_b=True,
+        tie_spin_orbitals=True,
+
+        checkpoint_load_path="./wf-h2-03.pt"
     )
 
     vmc_cfg = VmcConfig(
         n_walkers=65536,
-        n_steps=32,         # block size
-        n_blocks=12,        # total n_samples = n_step * n_blocks
+        n_steps=1,
+        n_blocks=1,
         epochs=5,
-        block_ramp=1.005, # n_blocks = prev * (block_ramp) ** epoch
+        block_ramp=1.0,
         met_step=0.3,
-        n_therm=50,
-        lr=3e-5,
-        scheduler=False,
-        gamma=0.95,
+        n_therm=200,
         optimizer='adam',
-        print_autocorr=False,
-        #freeze=['symmetric_layers'],
-        checkpoint_save_path="./wf-h2-1-1-1_043.pt"
+        lr=1e-2,
+        checkpoint_save_path="./wf-h2-04.pt"
     )
 
     

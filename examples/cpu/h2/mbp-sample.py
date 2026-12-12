@@ -31,7 +31,7 @@ from mbp.sampler import thermalize, estimate_energy_tensor
 from mbp.utils import print_section
 from mbp.statistics import blocked_mean_sem, local_variance_sem, blocked_covariance
 from mbp.utils import print_logo
-from mbp.diagnostics import autocorr
+from mbp.diagnostics import autocorr, blocked_rho1
 
 print_logo(torch.randint(low=1, high=5, size=(1,)))
 
@@ -46,17 +46,16 @@ def main():
 
     # just a convenient structure, won't pass directly anywhere
     vmc_cfg = VmcConfig(
-        n_walkers=64,
-        n_steps=10,          # block size
-        n_blocks=50,         # total n_samples = n_step * n_blocks
-        met_step=0.5,        # adjust to change acceptance
-        n_therm=200,
-        print_autocorr=True, # performs/displays autocorrelation analysis
+        n_walkers=4096,
+        n_steps=32,
+        n_blocks=64,
+        met_step=0.3,
+        n_therm=300,
+        print_autocorr=True,
     )
 
-
     # Load wave function config and checkpoint data
-    FILE = "./wf-h2-16-2-2_03.pt"
+    FILE = "./wf-h2-03.pt"
     wf_cfg, checkpoint = load_checkpoint(FILE, device="cpu")
 
     print("\n┌Wave function loaded from checkpoint.\n") # should be in the above function
@@ -104,20 +103,20 @@ def main():
         step_size=vmc_cfg.met_step
     )
 
-    ke_mean, ke_sem = blocked_mean_sem(ke_tensor, nblocks)
-    pe_mean, pe_sem = blocked_mean_sem(pe_tensor, nblocks)
-    e_mean, e_sem = blocked_mean_sem(ke_tensor + pe_tensor, nblocks)
+    ke_mean, ke_sem = blocked_mean_sem(ke_tensor, nsteps)
+    pe_mean, pe_sem = blocked_mean_sem(pe_tensor, nsteps)
+    e_mean, e_sem = blocked_mean_sem(ke_tensor + pe_tensor, nsteps)
     
-    ke_var, ke_var_sem = local_variance_sem(ke_tensor, nblocks)
-    pe_var, pe_var_sem = local_variance_sem(pe_tensor, nblocks)
-    e_var, e_var_sem = local_variance_sem(ke_tensor + pe_tensor, nblocks)
+    ke_var, ke_var_sem = local_variance_sem(ke_tensor, nsteps)
+    pe_var, pe_var_sem = local_variance_sem(pe_tensor, nsteps)
+    e_var, e_var_sem = local_variance_sem(ke_tensor + pe_tensor, nsteps)
 
     # virial ratio and sem, R = -V / (2T)
     v_mean = pe_mean + Vnn_val
     r_mean = -v_mean / 2.0 / ke_mean
 
     # needed for R_sem
-    cov = blocked_covariance(ke_tensor, pe_tensor, nblocks)
+    cov = blocked_covariance(ke_tensor, pe_tensor, nsteps)
     ke_blocked_var = ke_sem**2.0 * nblocks * nwalkers
     pe_blocked_var = pe_sem**2.0 * nblocks * nwalkers
     
@@ -133,22 +132,27 @@ def main():
     print(f"\n{'─'*62}")
     print_section("Statistics", f"Samples/Block: {nsteps:,d} │ Blocks: {nblocks:,d} │ Walkers: {nwalkers:,d}")
     print(f"    ┌Energy Breakdown:")
-    print(f"    │ Total Energy:      {e_mean+Vnn_val:8.4f} ± {e_sem:.4f} Ha")
-    print(f"    │ Electronic Energy: {e_mean:8.4f} ± {e_sem:.4f} Ha")
-    print(f"    │ Kinetic Energy:    {ke_mean:8.4f} ± {ke_sem:.4f} Ha")
-    print(f"    │ Potential Energy:  {v_mean:8.4f} ± {pe_sem:.4f} Ha")
-    print(f"    │ Virial Ratio (R):  {r_mean:8.4f} ± {r_sem:.4f} Ha")
+    print(f"    │ Total Energy:      {e_mean+Vnn_val:12.8f} ± {e_sem:.8f} Ha")
+    print(f"    │ Electronic Energy: {e_mean:12.8f} ± {e_sem:.8f} Ha")
+    print(f"    │ Kinetic Energy:    {ke_mean:12.8f} ± {ke_sem:.8f} Ha")
+    print(f"    │ Potential Energy:  {v_mean:12.8f} ± {pe_sem:.8f} Ha")
+    print(f"    │ Virial Ratio (R):  {r_mean:12.8f} ± {r_sem:.8f} Ha")
     print(f"    │")
-    print(f"    │ Energy Variance:   {e_var:8.4f} ± {e_var_sem:.4f} Ha²")
-    print(f"    │     KE Variance:   {ke_var:8.4f} ± {ke_var_sem:.4f} Ha²")
-    print(f"    │     PE Variance:   {pe_var:8.4f} ± {pe_var_sem:.4f} Ha²")
+    print(f"    │ Energy Variance:   {e_var:12.8f} ± {e_var_sem:.8f} Ha²")
+    print(f"    │     KE Variance:   {ke_var:12.8f} ± {ke_var_sem:.8f} Ha²")
+    print(f"    │     PE Variance:   {pe_var:12.8f} ± {pe_var_sem:.8f} Ha²")
     print(f"{'─'*62}")
 
     print("\n┌For H2 @ R=1.424 bohr")
     print("│   Exact Total Energy ≈ -1.1745 Ha")
 
+    energies = ke_tensor
+    energies += pe_tensor
+    del ke_tensor, pe_tensor
+
+
     if vmc_cfg.print_autocorr:
-        tau, k = autocorr(ke_tensor + pe_tensor)
+        tau, k = autocorr(energies)
 
         block_size = int(torch.ceil(2.0 * tau))
         print(f"\n{'─'*62}")
@@ -195,8 +199,29 @@ def main():
         print(f"{'─'*62}")
 
 
-    del ke_tensor, pe_tensor
+        nsamples = nsteps*nblocks
+        
+        print(f"\n{'─'*62}")
+        print_section("Blocking Analysis", f"Corr. Samples: {nsteps * nblocks:,d} │ Walkers: {nwalkers:,d}")
+        print(f"{'Block size':>10} {'n blocks':>10} {'SEM (Ha)':>14} {'rho1':>10}")
+       
+        # doubling, less resolution, less block sizes
+        #for block_size in (2**i for i in range(nsamples.bit_length())
+        #           if 2**i <= nsamples // 32):
+        # all block sizes
+        for block_size in [*range(1, nsamples // 32 + 1), nsamples]: # all blocks
 
+            xblocks = nsamples // block_size
+            samples = energies[:xblocks * block_size]
+            
+            _, xsem = blocked_mean_sem(samples, block_size)
+            rho1 = blocked_rho1(samples, block_size).item() if xblocks >= 3 else float("nan")
+
+            print(f"{block_size:10d} {xblocks:10d} {xsem.item():14.8f} {rho1:10.4f}")
+        
+        print(f"{'─'*62}")
+
+    del energies
 
 if __name__ == "__main__":
     main()

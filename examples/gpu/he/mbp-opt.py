@@ -16,13 +16,11 @@ if torch.cuda.is_available():
 
 device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
-# Force CPU
-device = torch.device("cpu")
-
-print("Using device (forced):", device)
+print("Using device:", device)
 print("Threads:", torch.get_num_threads())
 print("Interop Threads:", torch.get_num_interop_threads())
 print("torch.Tensor precision:", torch.get_default_dtype())
+
 
 from mbp.config import WaveFunctionConfig, VmcConfig
 from mbp.training_2 import run_vmc
@@ -31,45 +29,62 @@ from mbp.utils import print_logo
 print_logo(torch.randint(low=1, high=5, size=(1,)))
 
 def main():
-    
-    # H2 molecule
-    R = 1.424
+
+    # He atom
     atoms = torch.tensor(
-        [[0., 0., -R / 2.0], [0., 0., R / 2.0]],
-        device=device
+        [[0., 0., 0.]],
+        device=device,
     )
 
     wf_cfg = WaveFunctionConfig(
-        n_electrons=(1, 1),  # 1 up, 1 down
+        # system
+        n_electrons=(1, 1),
         n_atoms=atoms.shape[0],
-        charges=(1, 1),      # first atom assigned Z=1, 2nd Z=1
+        charges=(2,),
+
+        # determinants
         n_determinants=1,
+
+        # jastrows
         en_poly_order=1,
         ee_poly_order=1,
-        hidden_dims=((32, 8),(32, 8)),
-        full_det=False,      # Try False to see difference
-        checkpoint_load_path="./wf-h2-1-1-1_03.pt"
+
+        # features
+        features_en="smooth",
+        features_en_train_b=True,
+        features_ee="smooth",
+        features_ee_train_b=True,
+        
+        # orbitals
+        hidden_dims=((32, 32),(32, 32),(32, 32)),
+        bias_orbitals=True,
+        init_orbitals_as_constant=True, # only for start of opt
+        envelope_type="exp_smooth",
+        envelope_nodeless=True,
+        envelope_train_b=True,
+        tie_spin_orbitals=True,
+        
+        checkpoint_load_path="./wf-he-03.pt"
     )
 
     vmc_cfg = VmcConfig(
-        n_walkers=64,
-        n_steps=40,         # block size
-        n_blocks=16,        # total n_samples = n_step * n_blocks
+        n_walkers=32768,
+        n_steps=1,
+        n_blocks=1,
         epochs=5,
-        block_ramp=1.025, # n_blocks = prev * (block_ramp) ** epoch
-        met_step=0.3,
+        block_ramp=1.0,
+        met_step=0.2,
         n_therm=100,
         optimizer='adam',
-        lr=3e-5,
-        scheduler=True,
-        gamma=0.95,
-        checkpoint_save_path="./wf-h2-1-1-1_04.pt"
+        lr=1e-2,
+        scheduler=False,
+        checkpoint_save_path="./wf-he-03.pt"
     )
 
     
     run_vmc(wf_cfg, vmc_cfg, atoms, device)
-    print("\nFor H2 @ R=1.424 bohr")
-    print("    Exact Total Energy ≈ -1.1745 Ha")
+    print("\nFor He atom")
+    print("    Exact Total Energy ≈ -2.9037 Ha")
 
 
 if __name__ == "__main__":

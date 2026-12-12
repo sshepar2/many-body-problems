@@ -31,7 +31,7 @@ from mbp.utils import print_logo
 print_logo(torch.randint(low=1, high=5, size=(1,)))
 
 def main():
-    
+
     # H2 molecule
     R = 1.424
     atoms = torch.tensor(
@@ -40,28 +40,48 @@ def main():
     )
 
     wf_cfg = WaveFunctionConfig(
-        n_electrons=(1, 1),  # 1 up, 1 down
+        # system
+        n_electrons=(1, 1),
         n_atoms=atoms.shape[0],
-        charges=(1, 1),      # first atom assigned Z=1, 2nd Z=1
-        n_determinants=16,
-        en_poly_order=2,
-        ee_poly_order=2,
-        hidden_dims=((128, 16), (128, 16), (128, 16)),
-        full_det=False,      # Try False to see difference
-        checkpoint_load_path="./wf-h2-16-2-2_03.pt"
+        charges=(1, 1),
+
+        # determinants
+        n_determinants=1,
+        full_det=False,
+
+        # jastrows
+        en_poly_order=1,
+        ee_poly_order=1,
+        
+        # features
+        features_en="smooth",
+        features_en_train_b=True,
+        features_ee="smooth",
+        features_ee_train_b=True,
+        
+        # orbitals
+        hidden_dims=((32, 32), (32, 32), (32, 32)),
+        bias_orbitals=True,
+        init_orbitals_as_constant=True,
+        envelope_type="exp_smooth",
+        envelope_nodeless=True,
+        envelope_train_b=True,
+        tie_spin_orbitals=True,
+
+        checkpoint_load_path="./wf-h2-03.pt"
     )
 
     vmc_cfg = VmcConfig(
-        n_walkers=64,
-        n_steps=40,         # block size
-        n_blocks=10,        # total n_samples = n_step * n_blocks
-        epochs=5,
-        block_ramp=1.025,   # n_blocks = prev * (block_ramp) ** epoch
+        n_walkers=4096,
+        n_steps=1,
+        n_blocks=1,
+        epochs=100,
+        block_ramp=1.0,
         met_step=0.3,
-        n_therm=100,
+        n_therm=200,
         optimizer='adam',
-        lr=1e-4,
-        checkpoint_save_path="./wf-h2-16-2-2_04.pt"
+        lr=1e-2,
+        checkpoint_save_path="./wf-h2-04.pt"
     )
 
     

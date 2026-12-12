@@ -21,9 +21,28 @@ class WaveFunction(nn.Module):
         self.config = config
         Z = torch.as_tensor(config.charges)
 
+        if config.two_electron_singlet:
+            if not config.tie_spin_orbitals or config.full_det:
+                raise ValueError(
+                    "Two-electron singlet symmetry, \n"
+                    "    WaveFunctionConfig.two_electron_singlet=True\n"
+                    "requires tied (shared) spin orbital parameters,\n"
+                    "    WaveFunctionConfig.tie_spin_orbitals=True\n"
+                    "and spin-factored orbitals,\n"
+                    "    WaveFunctionConfig.full_det=False"
+                )
+
         # Input feature construction
         self.input_features = InputFeatures(config.n_atoms, config.n_dim)
-        self.feature_layer = FeatureLayer(config.n_atoms, config.n_dim)
+        self.feature_layer = FeatureLayer(
+            config.n_atoms,
+            config.n_dim,
+            Z,
+            config.features_en,
+            config.features_en_train_b,
+            config.features_ee,
+            config.features_ee_train_b,
+        )
 
         # Layers
         self.layers = nn.ModuleList()
@@ -42,6 +61,7 @@ class WaveFunction(nn.Module):
                 dim_in_two=dim_two,
                 dim_out_two=h2_dim,
                 is_last_layer=is_last,
+                cross_spin_equivariance=config.two_electron_singlet,
             )
             self.layers.append(layer)
             dim_one = h1_dim
@@ -57,27 +77,28 @@ class WaveFunction(nn.Module):
         if self.use_jastrow_en:
             self.jastrow_en = JastrowEN(Z, config.en_poly_order)
         if self.use_jastrow_ee:
-            self.jastrow_ee = JastrowEE(nspins[0], nspins[1], config.ee_poly_order)
+            self.jastrow_ee = JastrowEE(
+                nspins[0], nspins[1], config.ee_poly_order
+            )
 
         # Determinant Coefficients, for easier global optimization
-        self.det_coefficients = nn.Parameter(torch.ones(config.n_determinants) / config.n_determinants) # (ndet,)
+        self.det_coefficients = nn.Parameter(
+                torch.ones(config.n_determinants) / config.n_determinants
+        ) # (ndet,)
 
     def forward(
         self,
-        pos: torch.Tensor,     # (batch, nelec, ndim,)
-        atoms: torch.Tensor,   # (natoms, ndim)
+        pos: torch.Tensor,   # (batch, nelec, ndim,)
+        atoms: torch.Tensor, # (natoms, ndim)
     ) -> Tuple[torch.Tensor, torch.Tensor]:
         """
         Returns:
             sign: scalar, sign of Ψ
             log_abs_psi: scalar, log|Ψ|
         """
-        # added some precautions
-        # atoms defined outside config, so at mercy of separate definition
+        # atoms defined outside config so at mercy of separate definition
+        # see TODO in config
         atoms = atoms.to(device=pos.device, dtype=pos.dtype)
-        assert atoms.shape[0] == self.config.n_atoms, (
-            f"atoms has {atoms.shape[0]} atoms, but config.n_atoms = {self.config.n_atoms}"
-        )
 
         # Construct geometric features
         ae, r_ae, ee, r_ee = self.input_features(pos, atoms)
@@ -120,13 +141,14 @@ class WaveFunction(nn.Module):
         """
         # single det
         if len(orbital_matrices) == 1:
-            # Full determinant case: single (batch ndets, nelec, nelec) matrix
-            matrix = orbital_matrices[0] # (batch, ndets, nelec, nelec)
-            # CHECK THIS, orbital_matrices is returned in [] array, so [0] unpacks this
-            #print(matrix.shape) # should be (batch, ndets, nelec, nelec)
-            signs, log_abs_dets = torch.linalg.slogdet(matrix) # (batch, ndets)
+            # Case: full det, single (batch ndets, nelec, nelec) matrix
+            matrix = orbital_matrices[0]  # (batch, ndets, nelec, nelec)
+            # orbital_matrices is returned in [] array, so [0] unpacks this
+            # (matrix.shape should be (batch, ndets, nelec, nelec)
+            signs, log_abs_dets = torch.linalg.slogdet(matrix)
+            # (batch, ndets) each
         else:
-            # Spin-factored case: product of determinants
+            # Case: spin-factored product of determinants
             all_signs = []
             all_log_dets = []
             for matrix in orbital_matrices:
@@ -142,8 +164,8 @@ class WaveFunction(nn.Module):
 
     def _logsumexp_signed(
         self,
-        signs: torch.Tensor,       # (batch, ndets,)
-        log_values: torch.Tensor,  # (batch, ndets,)
+        signs: torch.Tensor,      # (batch, ndets,)
+        log_values: torch.Tensor, # (batch, ndets,)
     ) -> Tuple[torch.Tensor, torch.Tensor]:
         """
         Compute sign and log of sum of signed values in log space.
@@ -154,10 +176,14 @@ class WaveFunction(nn.Module):
         # Compute max for numerical stability
         max_log = log_values.max(dim=1, keepdim=True).values
 
-        signed_sum = (signs * self.det_coefficients * torch.exp(log_values - max_log)).sum(dim=1) # (1,)
+        signed_sum = (
+            signs * self.det_coefficients * torch.exp(log_values - max_log)
+        ).sum(dim=1) # (1,)
 
         # Extract sign and log absolute value
         sign = torch.sign(signed_sum)
-        log_abs_sum = torch.log(torch.abs(signed_sum) + 1e-20) + max_log.squeeze(1)
+        log_abs_sum = (
+            torch.log(torch.abs(signed_sum) + 1e-20) + max_log.squeeze(1)
+        )
 
         return sign, log_abs_sum

@@ -31,7 +31,7 @@ from mbp.utils import print_logo
 print_logo(torch.randint(low=1, high=5, size=(1,)))
 
 def main():
-    
+
     # He atom
     atoms = torch.tensor(
         [[0., 0., 0.]],
@@ -39,33 +39,48 @@ def main():
     )
 
     wf_cfg = WaveFunctionConfig(
-        n_electrons=(1, 1),  # 1 up, 1 down
+        # system
+        n_electrons=(1, 1),
         n_atoms=atoms.shape[0],
-        charges=(2,),      # first atom assigned Z=1, 2nd Z=1
+        charges=(2,),
+
+        # determinants
         n_determinants=1,
-        #en_poly_order=1, # None by default, means no jastrow en term
-        ee_poly_order=1, # None by default, means no jastrow ee term
-        hidden_dims=((16, 4),),
+
+        # jastrows
+        en_poly_order=1,
+        ee_poly_order=1,
+
+        # features
+        features_en="smooth",
+        features_en_train_b=True,
+        features_ee="smooth",
+        features_ee_train_b=True,
+        
+        # orbitals
+        hidden_dims=((32, 32),(32, 32),(32, 32)),
         bias_orbitals=True,
-        #init_orbitals_as_constant=True, # only for start of opt
-        use_envelope=True,
+        init_orbitals_as_constant=True, # only for start of opt
+        envelope_type="exp_smooth",
+        envelope_nodeless=True,
+        envelope_train_b=True,
         tie_spin_orbitals=True,
-        checkpoint_load_path="./he-1-0-1_03.pt"
+        
+        checkpoint_load_path="./wf-he-03.pt"
     )
 
     vmc_cfg = VmcConfig(
-        seed=24,
-        n_walkers=64,
-        n_steps=40,         # block size
-        n_blocks=16,        # total n_samples = n_step * n_blocks
-        epochs=5,
-        block_ramp=1.025, # n_blocks = prev * (block_ramp) ** epoch
+        n_walkers=4096,
+        n_steps=1,
+        n_blocks=1,
+        epochs=100,
+        block_ramp=1.0,
         met_step=0.2,
         n_therm=100,
         optimizer='adam',
-        lr=1e-4,
+        lr=1e-2,
         scheduler=False,
-        checkpoint_save_path="./he-1-0-1_04.pt"
+        checkpoint_save_path="./wf-he-03.pt"
     )
 
     

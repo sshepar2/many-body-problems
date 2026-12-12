@@ -6,7 +6,9 @@ import torch
 from torch import nn
 
 class SymmetricLayer(nn.Module):
-    """Single layer of FermiNet with symmetric features and residual connections."""
+    """Single layer of FermiNet with symmetric features and residual
+    connections.
+    """
 
     def __init__(
         self,
@@ -16,22 +18,30 @@ class SymmetricLayer(nn.Module):
         dim_in_two: int,
         dim_out_two: int,
         is_last_layer: bool = False,
+        cross_spin_equivariance: bool = False,
     ):
         super().__init__()
         self.nspins = nspins
         self.nchannels = sum(1 for n in nspins if n > 0)
         self.is_last_layer = is_last_layer
+        self.cse = cross_spin_equivariance
+
+        if self.cse and nspins != (1, 1):
+            raise ValueError(
+                "Cross-spin equivariance currently supports only (1,1)"
+            )
 
         # create mask as buffer once and reuse
-        #nelec = sum(nspins)
-        mask = 1.0 - torch.eye(sum(nspins)) # sum(nspins=nelec)
+        mask = 1.0 - torch.eye(sum(nspins))  # sum(nspins)=nelec
         self.register_buffer(
             "pair_mask",
             mask.unsqueeze(0).unsqueeze(-1)
         ) # [1, nelec, nelec, 1]
 
         # Dimension of symmetric features
-        dim_g = dim_in_one * (self.nchannels + 1) + dim_in_two * self.nchannels
+        dim_g = (
+            dim_in_one * (self.nchannels + 1) + dim_in_two * self.nchannels
+        )
 
         # One-electron stream
         self.linear_one = nn.Linear(dim_g, dim_out_one)
@@ -42,8 +52,8 @@ class SymmetricLayer(nn.Module):
 
     def construct_symmetric_features(
         self,
-        h1: torch.Tensor,  # (batch, nelec, ndim)
-        h2: torch.Tensor,  # (batch, nelec, nelec, ndim)
+        h1: torch.Tensor, # (batch, nelec, ndim)
+        h2: torch.Tensor, # (batch, nelec, nelec, ndim)
     ) -> torch.Tensor:
         """Construct permutation-equivariant features."""
 
@@ -52,8 +62,8 @@ class SymmetricLayer(nn.Module):
         nup, ndn = self.nspins
 
         # Split by spin
-        h1_up = h1[:, :nup] if nup > 0 else None # the conditional handles if no spin up
-        h1_dn = h1[:, nup:] if ndn > 0 else None # the conditional handles if no spin dn
+        h1_up = h1[:, :nup] if nup > 0 else None  # handles if no spin up
+        h1_dn = h1[:, nup:] if ndn > 0 else None  # handles if no spin dn
 
         # compute once
         h1_up_mean = h1_up.mean(dim=1) if h1_up is not None else None
@@ -64,35 +74,44 @@ class SymmetricLayer(nn.Module):
         for i in range(nelec):
             feat = [h1[:, i]]  # Own features
 
+            # Same mean for each spin channel
+            if self.cse:
+                h1_mean = (h1_up_mean + h1_dn_mean) / 2
+                feat.extend([h1_mean, h1_mean])
             # Mean of h1 over each occupied spin channel
-            if h1_up is not None:
-                feat.append(h1_up_mean)
-            if h1_dn is not None:
-                feat.append(h1_dn_mean)
+            else:
+                if h1_up is not None:
+                    feat.append(h1_up_mean)
+                if h1_dn is not None:
+                    feat.append(h1_dn_mean)
 
             # Mean of h2[:, i, :] over each occupied spin channel
-            if i < nup: # This is a spin-up electron
-                if nup > 1: # if there's at least another spin up electron
-                    #feat.append(h2[:, i, :nup].mean(dim=1)) # all spin-up electrons (like ave) includes self (change to nup > 0)
-                    like_sum = h2[:, i, :nup].sum(dim=1) - h2[:, i, i] # i,i should be zero, but subtracts anyway
-                    feat.append(like_sum / (nup - 1)) # uses only non-self-pair features
-                else: # if no other spin up electrons
-                    feat.append(torch.zeros_like(h2[:, i, i])) # so average is zero
+            if i < nup:  # this is a spin-up electron
+                if nup > 1:
+                    # i,i should be zero, but subtract anyway
+                    like_sum = h2[:, i, :nup].sum(dim=1) - h2[:, i, i]
+                    # uses only non-self-pair features
+                    feat.append(like_sum / (nup - 1))
+                else:  # if no other spin up electrons
+                    # make average zero
+                    feat.append(torch.zeros_like(h2[:, i, i]))
 
                 if ndn > 0:
-                    feat.append(h2[:, i, nup:].mean(dim=1)) # all spin-dn electrons (opp ave)
-            # i is a spin down electron
-            else:
-                if ndn > 1: # if there's at least another spin-dn electron
-                    #feat.append(h2[:, i, nup:].mean(dim=1)) # all spin-dn electrons (like ave) includes self (change to ndn > 0)
-                    like_sum = h2[:, i, nup:].sum(dim=1) - h2[:, i, i] # i,i should be zero, but subtract anyway
-                    feat.append(like_sum / (ndn - 1)) # uses only non-self-pair features
-                else: # no other spin dn electrons
+                    # all spin-dn electrons (opp ave)
+                    feat.append(h2[:, i, nup:].mean(dim=1))
+
+            else:  # i is a spin down electron
+                if ndn > 1:
+                    # i,i should be zero, but subtract anyway
+                    like_sum = h2[:, i, nup:].sum(dim=1) - h2[:, i, i]
+                    # uses only non-self-pair features
+                    feat.append(like_sum / (ndn - 1))
+                else: # if no other spin dn electrons
                     feat.append(torch.zeros_like(h2[:, i, i]))
 
                 if nup > 0:
-                    feat.append(h2[:, i, :nup].mean(dim=1)) # all spin-up electrons (opp ave)
-
+                    # all spin-up electrons (opp ave)
+                    feat.append(h2[:, i, :nup].mean(dim=1))
 
             features.append(torch.cat(feat, dim=1))
 
@@ -100,13 +119,13 @@ class SymmetricLayer(nn.Module):
 
     def forward(
         self,
-        h1: torch.Tensor,  # (batch, nelec, dim_in_one)
-        h2: torch.Tensor,  # (batch, nelec, nelec, dim_in_two)
+        h1: torch.Tensor, # (batch, nelec, dim_in_one)
+        h2: torch.Tensor, # (batch, nelec, nelec, dim_in_two)
     ) -> Tuple[torch.Tensor, torch.Tensor]:
         """
         Returns:
-            h1_new: (n_elec, dim_out_one)
-            h2_new: (n_elec, n_elec, dim_out_two)
+            h1_new: (n_elec, dim_out_one) output of 1 electron stream
+            h2_new: (n_elec, n_elec, dim_out_two) output of 2 electron stream
         """
         # Symmetric features
         g = self.construct_symmetric_features(h1, h2)
@@ -120,19 +139,14 @@ class SymmetricLayer(nn.Module):
 
         # Update two-electron stream with residual
         if not self.is_last_layer:
-            h2_update = torch.tanh(self.linear_two(h2)) # bias added to the zero diagonals
+            # bias added to the zero diagonals
+            h2_update = torch.tanh(self.linear_two(h2))
             if h2.shape == h2_update.shape:
                 h2_new = (h2 + h2_update) / math.sqrt(2.0)
             else:
                 h2_new = h2_update
             
-            # zero diagonals (self-pairs)
-            # construct mask before as buffer, nelec doesn't change
-            #nelec = h2_new.shape[1]
-            #eye = torch.eye(nelec, device=h2_new.device, dtype=h2_new.dtype)
-            #mask = 1.0 - eye
-            #mask = mask.unsqueeze(0).unsqueeze(-1) # (1, nelec, nelec, 1)
-            h2_new = h2_new * self.pair_mask # * mask
+            h2_new = h2_new * self.pair_mask  # * mask
 
         else:
             h2_new = h2  # Not used after this

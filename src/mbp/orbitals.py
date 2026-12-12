@@ -29,9 +29,6 @@ class Orbitals(nn.Module):
 
         active_spins = [s for s in config.n_electrons if s > 0]
 
-        # appears to be unused after populated here
-        #self.norbitals = []
-
         self.shared_spin_orbitals = (
             config.tie_spin_orbitals
             and not config.full_det
@@ -40,24 +37,30 @@ class Orbitals(nn.Module):
         )
         
         if config.tie_spin_orbitals and not self.shared_spin_orbitals:
-            raise Warning(
-                "Could not tie spin orbitals, requires, nup == ndn > 0, and full_det=False."
-                + "\nFound: nup: {self.nup}, ndn: {self.ndn}, full_det={config.full_det}."
+            raise ValueError(
+                "Could not tie spin orbitals requires "
+                "nup == ndn > 0 and full_det=False."
+                "\nFound: "
+                f"nup: {self.nup}, ndn: {self.ndn}"
+                f"full_det={config.full_det}."
             )
 
         if config.init_orbitals_as_constant and not config.bias_orbitals:
-            raise Warning(
-                "Setting WaveFunctionConfig.bias_orbitals=True to initialize constant orbitals."
+            raise ValueError(
+                "WaveFunctionConfig.init_orbitals_as_constant=True requires"
+                "\nWaveFunctionConfig.bias_orbitals=True"
+                "to initialize constant orbitals."
             )
-            config.bias_orbitals=True
 
-
+        # restricted HF-like (not exactly)
         if self.shared_spin_orbitals:
             print("    Sharing orbitals between spin channels.")
             # only need one set of spin orbitals
             norbitals = self.nup *  config.n_determinants
             
-            layer = nn.Linear(self.dim_in, norbitals, bias=config.bias_orbitals)
+            layer = nn.Linear(
+                self.dim_in, norbitals, bias=config.bias_orbitals
+            )
 
             if config.init_orbitals_as_constant:
                 with torch.no_grad():
@@ -66,12 +69,14 @@ class Orbitals(nn.Module):
 
             self.orbital_layers.append(layer)
 
-            if config.use_envelope:
+            if config.envelope_type:
                 self.envelopes.append(
-                    ExponentialEnvelopeNodeless(
+                    Envelope(
                         norbitals=norbitals,
-                        natoms=config.n_atoms,
                         Z=config.charges,
+                        kind=config.envelope_type,
+                        nodeless=config.envelope_nodeless,
+                        b_trainable=config.envelope_train_b,
                     )
                 )
             else:
@@ -96,42 +101,35 @@ class Orbitals(nn.Module):
 
                 self.orbital_layers.append(layer)
 
-
-                #self.orbital_layers.append(
-                #    nn.Linear(self.dim_in, norbitals, bias=config.bias_orbitals)
-                #)
-
                 # apply envelope
-                if config.use_envelope:
-                    #self.envelopes.append(
-                    #    ExponentialEnvelope(
-                    #        norbitals=norbitals,
-                    #        natoms=config.n_atoms,
-                    #        init_alpha_raw=-2.0,
-                    #    )
-                    #)
+                if config.envelope_type:
                     self.envelopes.append(
-                        ExponentialEnvelopeNodeless(
+                        Envelope(
                             norbitals=norbitals,
-                            natoms=config.n_atoms,
                             Z=config.charges,
+                            kind=config.envelope_type,
+                            nodeless=config.envelope_nodeless,
+                            b_trianable=config.envelope_train_b,
                         )
                     )
                 else:
                     self.envelopes.append(NoEnvelope())
 
-                # does not appear to be utilized here or elsewhere
-                #self.norbitals.append(norbitals)
-            
+
     def forward(
         self,
-        h1: torch.Tensor,    # (batch, nelec, dim_in)
-        r_ae: torch.Tensor,  # (batch, nelec, natoms, 1)
+        h1: torch.Tensor,   # (batch, nelec, dim_in)
+        r_ae: torch.Tensor, # (batch, nelec, natoms, 1)
     ) -> List[torch.Tensor]:
         """
+        Args:
+            h1: preprocessed 1 electron features
+            r_ae: electron-atom distances
+
         Returns:
-            List of orbital matrices, one per spin channel (or combined if full_det).
-            Each shape: (n_dets, n_elec_channel, n_orb_channel)
+            shaped_orbitals: A list of orbital matrices, one per spin channel
+              (or combined if full_det). Each element has shape:
+              (n_dets, n_elec_channel, n_orb_channel)
         """
 
         batch, _, _ = h1.shape
@@ -157,13 +155,12 @@ class Orbitals(nn.Module):
 
         if self.shared_spin_orbitals:
             # single shared spatial orbital map for both spin channels
-            # already checked nup==ndn and full_det=False
-            layer = self.orbital_layers[0] # only a single layer at this point
-            envelope = self.envelopes[0]   # only a single envelope at this point
+            layer = self.orbital_layers[0]  # a single layer at this point
+            envelope = self.envelopes[0]    # a single envelope at this point
             
             for h1_spin, r_spin in zip(h1_channels, r_channels):
-                orb = layer(h1_spin)        # (batch, nspin, norbitals)
-                orb = envelope(orb, r_spin) # envelope or identity
+                orb = layer(h1_spin)         # (batch, nspin, norbitals)
+                orb = envelope(orb, r_spin)  # envelope or identity
                 orbitals.append(orb)        
         else:    
 
@@ -180,26 +177,25 @@ class Orbitals(nn.Module):
 
         # Reshape into determinant matrices
         shaped_orbitals = []
-        # moved above
-        #active_spins = [s for s in self.config.n_electrons if s > 0]
 
         for orb, nspin in zip(orbitals, active_spins):
-            # Shape: full det (batch, nspin, ndets * nelec) OR (batch, nspin, ndets * nspin)
-            # Reshape to: full det (batch, nspin, ndets, nelec) OR (batch, nspin, ndets, nspin)
-            #assert orb.shape[-1] == nspin * self.config.n_determinants
-            #orb = orb.view(batch, nspin, self.config.n_determinants, -1)
-            # try reshape instead of view
+            # orb shape full_det OR spin factored
+            # (batch, nspin, ndets * nelec) OR (batch, nspin, ndets * nspin)
+
+            # (batch, nspin, ndets, nelec) OR (batch, nspin, ndets, nspin)
             orb = orb.reshape(batch, nspin, self.config.n_determinants, -1)
-            # Transpose to: full det (batch, ndets, nspin, nelec) OR (batch, ndets, nspin, nspin)
-            # last dim can also be thought of as norbitals_per_spin
+
+            # (batch, ndets, nspin, nelec) OR (batch, ndets, nspin, nspin)
             orb = orb.permute(0, 2, 1, 3)
+            # last dim can also be thought of as norbitals_per_spin
 
             shaped_orbitals.append(orb)
 
         # If full_det, concatenate spin channels along electron dimension
         if self.config.full_det:
-            # Concatenate: (batch, ndets, nup, nelec) and (batch, ndets, ndown, nelec)
-            # -> (batch, ndets, nelec, nelec)
+            # Concatenate:
+            # (batch, ndets, nup, nelec) and (batch, ndets, ndown, nelec)
+            # To: (batch, ndets, nelec, nelec)
             shaped_orbitals = [torch.cat(shaped_orbitals, dim=2)]
 
         return shaped_orbitals
@@ -210,109 +206,110 @@ class NoEnvelope(nn.Module):
 
     def forward(
         self,
-        orb: torch.Tensor,      # (batch, nspin, norbitals)
-        r_spin: torch.Tensor,   # (batch, nspin, natoms)
+        orb: torch.Tensor,    # (batch, nspin, norbitals)
+        r_spin: torch.Tensor, # (batch, nspin, natoms)
     ) -> torch.Tensor:
         return orb
 
 
-class ExponentialEnvelope(nn.Module):
-    """
-    Atom-centered exponential orbital envelope.
+class Envelope(nn.Module):
+    """Generic atom-centered envelope function.
 
-    envelope_{ik} = sum_A c_{kA} exp(-alpha_{kA} r_{iA})
-    """
+    Use exp_smooth (cuspless) if J_en being used.
 
+    kind = "exp"
+        envelope_ik = sum_A c_kA exp(-alpha_kA r_iA)
+    kind = "exp_smooth"
+        envelope_ik = sum_A c_kA exp(-alpha_kA\sqrt[r_iA**2 + b**2] - b)
+    kind = "gaussian"
+        envelope_ik = sum_A c_kA exp(-alpha_kA r_iA**2)
+    """
     def __init__(
         self,
         norbitals: int,
-        natoms: int,
-        init_alpha_raw: float = -2.0,
+        Z: Sequence[int], # natoms
+        kind: str = "exp_smooth",
+        nodeless: bool = True,
+        b_trainable: bool = False,
     ):
         super().__init__()
 
-        self.raw_alpha = nn.Parameter(
-            torch.full((norbitals, natoms), init_alpha_raw)
-        )
+        if kind not in ("exp", "exp_smooth", "gaussian"):
+            raise ValueError(f"Unknown envelope kind: {kind}")
 
-        self.coeff = nn.Parameter(
-            torch.ones(norbitals, natoms) / natoms
-        )
+        self.kind = kind
+        self.nodeless = nodeless
+        Z = torch.as_tensor(Z, dtype=torch.get_default_dtype())
+        natoms = Z.numel()
 
-    def forward(
-        self,
-        orb: torch.Tensor,      # (batch, nspin, norbitals)
-        r_spin: torch.Tensor,   # (batch, nspin, natoms)
-    ) -> torch.Tensor:
+        # Gaussian alpha 1/bohr**2
+        # Exponential alpha 1/bohr
+        if kind == "gaussian":
+            alpha_init = 0.5 * Z**2
+        else:
+            alpha_init = Z
 
-        alpha = F.softplus(self.raw_alpha) + 1e-6  # (norbitals, natoms)
-
-        exp_terms = torch.exp(
-            -r_spin.unsqueeze(2) * alpha.unsqueeze(0).unsqueeze(0)
-        )  # (batch, nspin, norbitals, natoms)
-
-        envelope = torch.sum(
-            exp_terms * self.coeff.unsqueeze(0).unsqueeze(0),
-            dim=-1,
-        )  # (batch, nspin, norbitals)
-
-        return orb * envelope
-
-
-class ExponentialEnvelopeNodeless(nn.Module):
-    """
-    Atom-centered nodeless exponential orbital envelope.
-    Useful for ground-states, simple bonding orbital systems
-    envelope_{ik} = sum_A c_{kA} exp(-alpha_{kA} r_{iA})
-    """
-
-    def __init__(
-        self,
-        norbitals: int,
-        natoms: int,
-        Z: Sequence[int], # (natoms,)
-        #alpha_init: float = 1.0,
-    ):
-        super().__init__()
-
-        # fine as long as Z is a Sequence
-        alpha_init = torch.as_tensor(Z, dtype=torch.get_default_dtype()) # (natoms,)
-        # cleaner
-        #alpha_init = torch.full(
-        #        (natoms,),
-        #        Z,
-        #        dtype=torch.get_default_dtype()
-        #) # (natoms,)
-
-        # use for helium
-        #alpha_init = torch.as_tensor(1.6875, dtype=torch.get_default_dtype()) # (natoms,)
-        alpha_raw = torch.log(torch.expm1(alpha_init)) # (natoms,)
+        alpha_raw = torch.log(torch.expm1(alpha_init))
 
         self.alpha_raw = nn.Parameter(
-            alpha_raw.unsqueeze(0).expand(norbitals, natoms).clone() # (norbitals, natoms)
+            alpha_raw.unsqueeze(0).expand(norbitals, natoms).clone()
         )
 
-        self.coeff_raw = nn.Parameter(
-            torch.zeros(norbitals, natoms)
-        )
+        # atomic coeffs
+        if nodeless:
+            coeff_init = torch.zeros(norbitals, natoms)
+        else:
+            coeff_init = torch.ones(norbitals, natoms) / natoms
+
+        self.coeff_raw = nn.Parameter(coeff_init)
+
+        # smoothing param b = 1/Z
+        if kind == "exp_smooth":
+            b_init = 1.0 / Z
+            b_raw = torch.log(torch.expm1(b_init))
+
+            b_raw = b_raw.unsqueeze(0).expand(norbitals, natoms).clone()
+
+            if b_trainable:
+                self.b_raw = nn.Parameter(b_raw)
+            else:
+                self.register_buffer("b_raw", b_raw)
 
     def forward(
         self,
-        orb: torch.Tensor,      # (batch, nspin, norbitals)
-        r_spin: torch.Tensor,   # (batch, nspin, natoms)
+        orb: torch.Tensor,    # (batch, nspin, norbitals)
+        r_spin: torch.Tensor, # (batch, nspin, natoms)
     ) -> torch.Tensor:
 
-        alpha = F.softplus(self.alpha_raw) + 1e-6  # (norbitals, natoms)
-        coeff = F.softmax(self.coeff_raw, dim=-1)  # (norbitals,) all initially 1/natoms
+        alpha = F.softplus(self.alpha_raw) + 1e-6
+
+        # Coefficients: positive or signed
+        if self.nodeless:
+            coeff = F.softmax(self.coeff_raw, dim=-1)
+        else:
+            coeff = self.coeff_raw
+
+        # (batch, nspin, norbitals, natoms)
+        r = r_spin.unsqueeze(2)
+
+        if self.kind == "exp_smooth":
+            b = F.softplus(self.b_raw) + 1e-6
+            b = b.unsqueeze(0).unsqueeze(0)
+
+            radial = r**2 / (torch.sqrt(r**2 + b**2)+b)
+        elif self.kind == "exp":
+            radial = r
+        elif self.kind == "gaussian":
+            radial = r**2
 
         exp_terms = torch.exp(
-            -r_spin.unsqueeze(2) * alpha.unsqueeze(0).unsqueeze(0)
-        )  # (batch, nspin, norbitals, natoms)
+            -alpha.unsqueeze(0).unsqueeze(0) * radial
+        )
 
         envelope = torch.sum(
             exp_terms * coeff.unsqueeze(0).unsqueeze(0),
             dim=-1,
-        )  # (batch, nspin, norbitals)
+        )
 
         return orb * envelope
-        #return envelope
+

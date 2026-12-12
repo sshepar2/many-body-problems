@@ -1,5 +1,6 @@
-from dataclasses import asdict
+from dataclasses import asdict, fields
 from pathlib import Path
+import os
 
 import torch
 
@@ -7,16 +8,17 @@ from .config import WaveFunctionConfig
 from .wavefunction import WaveFunction
 
 def save_checkpoint(
-    path: str, 
-    wf: WaveFunction, 
-    optimizer: torch.optim, 
-    wf_cfg: WaveFunctionConfig, 
-    epochs: int, 
+    path: str,
+    wf: WaveFunction,
+    optimizer: torch.optim,
+    wf_cfg: WaveFunctionConfig,
+    epochs: int,
     metrics=None
-):
+) -> bool:
 
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path = path.with_name(path.name + ".tmp")
     try: 
         torch.save(
             {
@@ -28,10 +30,14 @@ def save_checkpoint(
                 "metrics": metrics or {},
 
             },
-            path,
+            tmp_path,
         )
+        os.replace(tmp_path, path)  # atomic write to expected file name
+        return True
     except Exception as e:
+        tmp_path.unlink(missing_ok=True)
         print(f"❌ Error saving checkpoint: {e}")
+        return False
 
 def load_checkpoint(
     path: str,
@@ -40,17 +46,24 @@ def load_checkpoint(
     try:
         checkpoint = torch.load(path, map_location=device)
     except Exception as e:
-        print(f"❌ Error loading checkpoint: {e}") 
+        print(f"❌ Error loading checkpoint: {e}")
+        # use below to stop
+        #raise RuntimeError(f"Error loading checkpoint '{path}'") from e
 
-    wf_cfg = WaveFunctionConfig(**checkpoint["wf_cfg"])
+    # use this one line for simple load / no unexpected attributes
+    #wf_cfg = WaveFunctionConfig(**checkpoint["wf_cfg"])
     
-    #wf = model_cls(wf_cfg).to(device)
-    #wf.load_state_dict(checkpoint["model_state"])
-
-    #optimizer = None
-    #if optimizer_cls is not None and checkpoint.get("optimizer_state") is not None:
-    #    optimizer = optimizer_cls(wf.parameters(), lr=lr)
-    #    optimizer.load_state_dict(checkpoint["optimizer_state"])
+    # use below to avoid crashes with incorrect attributes
+    valid_keys = {f.name for f in fields(WaveFunctionConfig)}
+    saved_cfg = checkpoint["wf_cfg"]
+    ignored = set(saved_cfg) - valid_keys
+    if ignored:
+        print(
+            f"Warning: Ignoring obsolete checkpoint config keys: {sorted(ignored)}"
+        )
+    wf_cfg =  WaveFunctionConfig(
+        **{k: v for k, v in saved_cfg.items() if k in valid_keys}
+    )
 
     return wf_cfg, checkpoint
 
@@ -64,7 +77,12 @@ def resolve_state_dict(model, checkpoint_state):
         if k in model_state and model_state[k].shape == v.shape:
             compatible[k] = v
         else:
-            skipped.append((k, tuple(v.shape), tuple(model_state[k].shape) if k in model_state else None))
+            skipped.append(
+                (
+                    k, tuple(v.shape), tuple(model_state[k].shape)
+                    if k in model_state else None
+                )
+            )
 
     new_tensors = [
         k for k in model_state.keys()
