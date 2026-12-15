@@ -376,7 +376,7 @@ def run_vmc(
             }
 
             if vmc_cfg.checkpoint_save_path:
-                path=f"{vmc_cfg.checkpoint_save_path}-{epoch+1}of{vmc_cfg.epochs}"
+                path=f"{vmc_cfg.checkpoint_save_path[:-3]}-{epoch+1}of{vmc_cfg.epochs}.pt"
                 if save_checkpoint(
                     path,
                     wf,
