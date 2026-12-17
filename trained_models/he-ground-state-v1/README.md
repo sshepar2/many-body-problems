@@ -1,3 +1,8 @@
+Source code version used for training:
+
+[GitHub page](https://github.com/sshepar2/many-body-problems/tree/8f3276536edb3928d1e0ba48cf1ccb3af1923ce0) | [Download source](https://github.com/sshepar2/many-body-problems/tree/8f3276536edb3928d1e0ba48cf1ccb3af1923ce0.zip)
+ | Commit: `8f3276536edb3928d1e0ba48cf1ccb3af1923ce0`
+
 # Overview
 
 At this point in time even more complicated and larger parameter wave functions in `mbp` were not displaying low enough energies compared to simpler wave functions reported elsewhere. The following reveals the issue was learning rate, unnecessarily large sampling, and thus too few optimization steps.
@@ -34,12 +39,12 @@ he-ground-state-v2/
 The information on versions used below can also found at the start of `mbp-sample.out`. Note that CPU was forced as the device despite CUDA being shown as available.
 
 - Torch: 2.13.0
-- CPU: Intel Core i7-10750H
-- Threads: 6
-- Interop Threads: 6
+- CPU: Intel(R) Core(TM) i7-10750H @ 2.60 GHz
+- Cores: 6
+- Torch Threads: 6
 - Tensor Precision: torch.float32
 
-# He Ground State - v2
+# He Ground State - v1
 
 To parse the checkpoint file `wf-he-1-1-1_04-997.pt` use the `check.py` script along with `--model` and `--parameters` for higher level of detail.
 
@@ -83,7 +88,7 @@ uv run scripts/check.py --model --parameters wf-he-1-1-1_04-997.pt
 - 4 calculations run on a single CPU
 - 3997 epochs total
 - Optimizer: Adam (no scheduler)
-- Learning Rate: 1e-2
+- Learning Rate: 0.01
 - Walkers: 4,096
 - Burn-in: 100, 50 (first epoch, after)
 - Metropolis step: 0.20 a.u.
@@ -98,6 +103,6 @@ uv run scripts/check.py --model --parameters wf-he-1-1-1_04-997.pt
 - Blocks: 64
 - Burn-in: 300
 
-## References
+# References
 
 Koker, T. (2025). *Loss Landscapes of Neural Network Wavefunctions*. [Research blog post](https://teddykoker.com/2025/12/loss-landscape-nn-wavefunction/). [Source code](https://github.com/teddykoker/vmc-jax). 

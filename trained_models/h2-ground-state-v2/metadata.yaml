@@ -1,0 +1,63 @@
+name: h2-ground-state-v2
+
+schema-version: 1
+
+system:
+  molecule: H2
+  n_electrons: [1, 1]
+  charges: [1, 1]
+  geometry:
+    units: bohr
+    atoms:
+      - [0.0, 0.0, -0.712]
+      - [0.0, 0.0,  0.712]
+
+wavefunction:
+  features: [cuspless]
+  n_determinants: 1
+  hidden_dims:
+    - [32, 32]
+    - [32, 32]
+    - [32, 32]
+  envelope: [exponential, nodeless, cuspless]
+  jastrow_en_order: 1
+  jastrow_ee_order: 1
+  dtype: float32
+  n_parameters: 12620
+
+training:
+  optimizer: adam
+  epochs: 6020
+  walkers: 4096
+  block_size: 1
+  blocks: 1
+
+results:
+  walkers: 4096
+  block_size: 32
+  blocks: 64
+
+  energy_ha: -1.17427754
+  energy_sem_ha: 0.00002584
+  
+  reference_energy_ha: -1.17447593
+  delta_energy_ha: 0.00019839
+  
+  kinetic_energy_ha: 1.16932595
+  kinetic_energy_sem_ha: 0.00167185
+
+  potential_energy_ha: -2.34360337
+  potential_energy_sem_ha: 0.00166954
+
+  virial_ratio: 1.00211728
+  local_energy_variance_ha2: 0.00123415
+
+checkpoint:
+  file: wf-h2-06-samples-12of20.pt
+  epoch: 6012
+
+provenance:
+  git_commit: "8f3276536edb3928d1e0ba48cf1ccb3af1923ce0"
+  torch: "2.14.1"
+  cuda: "NA"
+  device: "Intel(R) Xeon(R) CPU @ 2.20 GHz"

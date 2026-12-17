@@ -18,7 +18,7 @@ wavefunction:
     - [32, 32]
     - [32, 32]
     - [32, 32]
-  envelope: [nodeless, cuspless]
+  envelope: [exponential, nodeless, cuspless]
   jastrow_en_order: 1
   jastrow_ee_order: 1
   dtype: float32
@@ -38,6 +38,7 @@ results:
 
   energy_ha: -2.90368056
   energy_sem_ha: 0.00003276
+
   reference_energy_ha: -2.903724377
   delta_energy_ha: 0.000043817
 
@@ -58,4 +59,4 @@ provenance:
   git_commit: "8f3276536edb3928d1e0ba48cf1ccb3af1923ce0"
   torch: "2.13.0"
   cuda: "NA"
-  device: "Intel Core i7-10750H CPU"
+  device: "Intel(R) Core(TM) i7-10750H CPU @ 2.60 GHz"
