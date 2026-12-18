@@ -24,6 +24,7 @@ print("Threads:", torch.get_num_threads())
 print("Interop Threads:", torch.get_num_interop_threads())
 print("torch.Tensor precision:", torch.get_default_dtype())
 
+
 from mbp.config import WaveFunctionConfig, VmcConfig
 from mbp.training_2 import run_vmc
 from mbp.utils import print_logo
@@ -47,12 +48,11 @@ def main():
 
         # determinants
         n_determinants=1,
-        full_det=False,
 
         # jastrows
         en_poly_order=1,
         ee_poly_order=1,
-        
+
         # features
         features_en="smooth",
         features_en_train_b=True,

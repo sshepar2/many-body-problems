@@ -36,7 +36,7 @@ from mbp.diagnostics import autocorr, blocked_rho1
 print_logo(torch.randint(low=1, high=5, size=(1,)))
 
 def main():
-   
+
     # H2 molecule
     R = 1.424
     atoms = torch.tensor(
@@ -58,7 +58,7 @@ def main():
     FILE = "./wf-h2-03.pt"
     wf_cfg, checkpoint = load_checkpoint(FILE, device="cpu")
 
-    print("\n┌Wave function loaded from checkpoint.\n") # should be in the above function
+    print("\n┌Wave function loaded from checkpoint.\n")
 
     wf = WaveFunction(wf_cfg).to(device)
     wf.load_state_dict(checkpoint["model_state"])
@@ -150,7 +150,6 @@ def main():
     energies += pe_tensor
     del ke_tensor, pe_tensor
 
-
     if vmc_cfg.print_autocorr:
         tau, k = autocorr(energies)
 
@@ -197,7 +196,6 @@ def main():
         print(f"\n┌Note 2: Optimal met_step and block size (n_step) may vary as")
         print("│   wave functions optimize.\n")
         print(f"{'─'*62}")
-
 
         nsamples = nsteps*nblocks
         

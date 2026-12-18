@@ -44,12 +44,11 @@ def main():
 
         # determinants
         n_determinants=1,
-        full_det=False,
 
         # jastrows
         en_poly_order=1,
         ee_poly_order=1,
-        
+
         # features
         features_en="smooth",
         features_en_train_b=True,

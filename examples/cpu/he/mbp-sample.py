@@ -58,7 +58,7 @@ def main():
     FILE = "./wf-he-03.pt"
     wf_cfg, checkpoint = load_checkpoint(FILE, device="cpu")
 
-    print("\n┌Wave function loaded from checkpoint.\n") # should be in the above function
+    print("\n┌Wave function loaded from checkpoint.\n")
 
     wf = WaveFunction(wf_cfg).to(device)
     wf.load_state_dict(checkpoint["model_state"])

@@ -18,6 +18,7 @@ device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
 # Force CPU
 device = torch.device("cpu")
+
 print("Using device (forced):", device)
 print("Threads:", torch.get_num_threads())
 print("Interop Threads:", torch.get_num_interop_threads())
@@ -58,14 +59,14 @@ def main():
         features_ee_train_b=True,
         
         # orbitals
-        hidden_dims=((32, 32),(32, 32),(32, 32)),
+        hidden_dims=((32, 32), (32, 32), (32, 32)),
         bias_orbitals=True,
-        init_orbitals_as_constant=True, # only for start of opt
+        init_orbitals_as_constant=True,
         envelope_type="exp_smooth",
         envelope_nodeless=True,
         envelope_train_b=True,
         tie_spin_orbitals=True,
-        
+
         checkpoint_load_path="./wf-he-03.pt"
     )
 
@@ -79,8 +80,7 @@ def main():
         n_therm=100,
         optimizer='adam',
         lr=1e-2,
-        scheduler=False,
-        checkpoint_save_path="./wf-he-03.pt"
+        checkpoint_save_path="./wf-he-04.pt"
     )
 
     
